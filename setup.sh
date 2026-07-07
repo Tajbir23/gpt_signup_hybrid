@@ -38,6 +38,10 @@ HIDE_REG="${HIDE_REG:-}"
 NO_AUTH="${NO_AUTH:-}"
 # Cho phép bind non-loopback (LAN/0.0.0.0). Env UNSAFE_EXPOSE=1 hoặc cờ --unsafe-expose-network.
 UNSAFE_EXPOSE="${UNSAFE_EXPOSE:-}"
+# Build/update xong KHÔNG start web (dành cho systemd hoặc start tay). Cờ --no-start / env NO_START=1.
+NO_START="${NO_START:-}"
+# Restart 1 systemd service thay vì foreground start (deploy VPS). Cờ --service NAME / env SERVICE_NAME.
+SERVICE="${SERVICE_NAME:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,12 +56,17 @@ while [ $# -gt 0 ]; do
     --hide-reg) HIDE_REG="1"; shift ;;
     --no-auth) NO_AUTH="1"; shift ;;
     --unsafe-expose-network) UNSAFE_EXPOSE="1"; shift ;;
+    --no-start) NO_START="1"; shift ;;
+    --service)  SERVICE="$2"; shift 2 ;;
+    --service=*) SERVICE="${1#*=}"; shift ;;
     -h|--help)
-      echo "Usage: bash setup.sh [--port N] [--db PATH|name] [--host H] [--runtime DIR] [--hide-reg] [--no-auth] [--unsafe-expose-network]"
+      echo "Usage: bash setup.sh [--port N] [--db PATH|name] [--host H] [--runtime DIR] [--hide-reg] [--no-auth] [--unsafe-expose-network] [--no-start] [--service NAME]"
       echo "  --db nhận đường dẫn (vd runtime/data2.db) hoặc tên ngắn (vd db4444 → \$RUNTIME_DIR/db4444.db)"
       echo "  --hide-reg  ẩn tab Reg (giữ Get Session/UPI QR/Settings) — giao máy cho người khác không chạy Reg"
       echo "  --no-auth   TẮT token auth cho /api/* (INSECURE) — ai reach được server đều điều khiển được, cẩn trọng"
       echo "  --unsafe-expose-network  cho phép bind non-loopback (LAN/0.0.0.0) — UI lộ credentials, cần ý thức rủi ro"
+      echo "  --no-start  build/update xong KHÔNG foreground start (dùng cho systemd / start tay)"
+      echo "  --service NAME  restart systemd service NAME sau khi build (thay foreground start)"
       exit 0 ;;
     *) echo "ERROR: unknown arg: $1 (xem: bash setup.sh --help)" >&2; exit 1 ;;
   esac
@@ -195,6 +204,11 @@ HYBRID_MAX_CONCURRENT=2
 HYBRID_OUTLOOK_PROXY=
 HYBRID_JOB_TIMEOUT=240
 
+# MongoDB — CHỈ cho Telegram bot per-user data (proxy + registry).
+# Jobs/results/settings vẫn ở SQLite. Đổi URI nếu Mongo chạy nơi khác / Atlas.
+MONGODB_URI=mongodb://localhost:27017
+MONGODB_DB=gpt_signup_hybrid
+
 EOF
   echo "  ✓ .env created"
 else
@@ -209,6 +223,42 @@ mkdir -p \
   "$RUNTIME_DIR/outlook_state" \
   "$RUNTIME_DIR/outlook_pool" \
   "$RUNTIME_DIR/har_hybrid"
+
+# NOTE: schema SQLite migration chạy TỰ ĐỘNG khi engine khởi tạo lúc web start
+# (DatabaseEngine.__init__ → _migrate lên CURRENT_VERSION). Không cần bước migrate
+# tường minh ở đây — foreground start / systemd service / start tay đều auto-migrate.
+
+# ── Restart systemd service (deploy VPS) — thay foreground start ──────────
+if [ -n "$SERVICE" ]; then
+  echo ""
+  echo "═══════════════════════════════════════════════════════════"
+  echo "  ✓ Build/update done. Restarting service: $SERVICE"
+  echo "═══════════════════════════════════════════════════════════"
+  if command -v systemctl >/dev/null 2>&1; then
+    # Root → systemctl trực tiếp; non-root → sudo (nhiều image tối giản không có sudo khi đã root).
+    if [ "$(id -u)" = "0" ]; then
+      systemctl restart "$SERVICE"
+      systemctl --no-pager -l status "$SERVICE" | head -n 15 || true
+    else
+      sudo systemctl restart "$SERVICE"
+      sudo systemctl --no-pager -l status "$SERVICE" | head -n 15 || true
+    fi
+  else
+    echo "ERROR: systemctl không có — không restart được '$SERVICE'." >&2
+    exit 1
+  fi
+  exit 0
+fi
+
+# ── --no-start: build/update xong, không foreground start ────────────────
+if [ -n "$NO_START" ] && [ "$NO_START" != "0" ]; then
+  echo ""
+  echo "═══════════════════════════════════════════════════════════"
+  echo "  ✓ Build/update done (--no-start). Chưa start web."
+  echo "  Start tay:  .venv/bin/python -m gpt_signup_hybrid web --host $HOST --port $PORT"
+  echo "═══════════════════════════════════════════════════════════"
+  exit 0
+fi
 
 echo ""
 echo "═══════════════════════════════════════════════════════════"

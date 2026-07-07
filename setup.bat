@@ -69,6 +69,8 @@ if not exist ".env" (
         echo HYBRID_MAX_CONCURRENT=2
         echo HYBRID_OUTLOOK_PROXY=
         echo HYBRID_JOB_TIMEOUT=240
+        echo MONGODB_URI=mongodb://localhost:27017
+        echo MONGODB_DB=gpt_signup_hybrid
     ) > .env
     echo   √ .env created
 ) else (
